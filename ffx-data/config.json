@@ -6,7 +6,20 @@
     "banner-1795787416285-1648.jpg",
     "banner-1795787957739-9445.jpg"
   ],
-  "quick": null,
+  "quick": [
+    {
+      "label": "Telegram",
+      "url": ""
+    },
+    {
+      "label": "𝗝ᴏɪɴ 𝗚ʀᴏᴜᴩ",
+      "url": "https://t.me/DIAMOND_TOPTUP"
+    },
+    {
+      "label": "YouTube",
+      "url": ""
+    }
+  ],
   "images": {
     "uid": "img-uid-1795788454950.jpg",
     "wm": "img-wm-1795788197952.jpg",
