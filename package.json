@@ -1,12 +1,16 @@
 {
   "name": "ff-topup",
   "version": "1.0.0",
-  "description": "Free Fire Topup Website",
+  "description": "Free Fire Topup Website Backend",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "engines": {
-    "node": ">=16.0.0"
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.0.2"
   }
 }
