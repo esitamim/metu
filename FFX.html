@@ -3340,5 +3340,28 @@ setInterval(fetchFreshAccountConfig, 15000);
   window.addEventListener('hashchange',sync); sync();
 })();
 </script>
+
+<!-- Firebase Google Authentication -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script>
+(function(){
+  var config={apiKey:"AIzaSyB8_MVDdfDUKwt4vlfzwzX23a0rV3ti6a4",authDomain:"love-topup-4d7a2.firebaseapp.com",projectId:"love-topup-4d7a2",storageBucket:"love-topup-4d7a2.firebasestorage.app",messagingSenderId:"950199676192",appId:"1:950199676192:web:036b25484d0e07facebb45",measurementId:"G-1WQBYYR3WL"};
+  firebase.initializeApp(config); var auth=firebase.auth(), provider=new firebase.auth.GoogleAuthProvider();
+  var btn=document.getElementById('lgGoogle');
+  function toast(msg){var t=document.getElementById('toast'); if(t){t.textContent=msg;t.classList.add('show');setTimeout(function(){t.classList.remove('show')},2500);}}
+  if(btn) btn.onclick=function(){auth.signInWithPopup(provider).catch(function(e){if(e.code==='auth/popup-closed-by-user')return;toast('Google Login সমস্যা: '+e.message);});};
+  auth.onAuthStateChanged(function(u){
+    window.__firebaseUser=u||null;
+    if(u){window.setProfile({loggedIn:true,name:u.displayName||'User',email:u.email||'',avatar:u.photoURL||'',verified:!!u.emailVerified,balance:0,orders:0,codes:0});}
+    else {window.setProfile({loggedIn:false});}
+    var logout=document.getElementById('accLo');
+    if(logout){logout.querySelector('span').textContent=u?'Logout':'Login';logout.onclick=function(){if(u)auth.signOut().then(function(){toast('Logout হয়েছে');}).catch(function(e){toast(e.message);});else location.hash='login';};}
+    var acctLogout=document.getElementById('acLogout'); if(acctLogout)acctLogout.onclick=function(){auth.signOut();};
+    if(typeof window.syncAccountLinks==='function')window.syncAccountLinks();
+  });
+})();
+</script>
+
 </body>
 </html>
