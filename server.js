@@ -18,24 +18,6 @@ const ADMIN_PASSWORD = process.env['FFX-PASS'] || process.env.FFX_PASS || '';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT_DIR, 'data'));
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
-const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
-const PAYMENT_INFO = { bkash: '01888181320', nagad: '01319274693', rocket: 'Coming Soon' };
-// Core customer features use JSON files on DATA_DIR. Set a persistent DATA_DIR in production.
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
-const WALLET_FILE = path.join(DATA_DIR, 'wallet.json');
-const TICKETS_FILE = path.join(DATA_DIR, 'tickets.json');
-const COUPONS_FILE = path.join(DATA_DIR, 'coupons.json');
-const NOTICES_FILE = path.join(DATA_DIR, 'notices.json');
-function readList(file) { try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
-function writeList(file, value) { fs.mkdirSync(DATA_DIR, { recursive: true }); const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(value, null, 2)); fs.renameSync(tmp, file); }
-function uid(prefix) { return prefix + crypto.randomBytes(7).toString('hex').toUpperCase(); }
-function hashPassword(password, salt) { return crypto.scryptSync(password, salt, 64).toString('hex'); }
-function makeCustomerToken(user) { const exp = Date.now() + SESSION_MS; const payload = Buffer.from(JSON.stringify({ id:user.id, exp })).toString('base64url'); const sig = crypto.createHmac('sha256', SECRET).update('customer:' + payload).digest('hex'); return payload + '.' + sig; }
-function customerFromReq(req) { const h = req.headers.authorization || ''; const token = h.startsWith('Bearer ') ? h.slice(7).trim() : ''; const a = token.split('.'); if (a.length !== 2) return null; const sig = crypto.createHmac('sha256', SECRET).update('customer:' + a[0]).digest('hex'); if (!safeEq(sig,a[1])) return null; try { const d=JSON.parse(Buffer.from(a[0],'base64url').toString()); if (!d.id || d.exp < Date.now()) return null; return readList(USERS_FILE).find(x=>x.id===d.id) || null; } catch (_) { return null; } }
-function publicUser(u) { return { id:u.id, name:u.name, phone:u.phone, email:u.email || '', createdAt:u.createdAt }; }
-function walletBalance(userId) { return readList(WALLET_FILE).filter(x=>x.userId===userId && x.state==='posted').reduce((n,x)=>n + (x.type==='credit'?Number(x.amount):-Number(x.amount)),0); }
-function readOrders() { try { const x = JSON.parse(fs.readFileSync(ORDERS_FILE, 'utf8')); return Array.isArray(x) ? x : []; } catch (_) { return []; } }
-function saveOrders(list) { fs.mkdirSync(DATA_DIR, { recursive: true }); const tmp = ORDERS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(list, null, 2)); fs.renameSync(tmp, ORDERS_FILE); }
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 
@@ -664,80 +646,6 @@ function removeUpload(name) {
 
 async function handleApi(req, res, pathname) {
   try {
-    if (req.method === 'GET' && pathname === '/api/payment-info') return sendJson(res, 200, PAYMENT_INFO);
-    // Customer account: passwords are scrypt-hashed; API returns a signed bearer token.
-    if (req.method === 'POST' && pathname === '/api/account/register') {
-      const b=await readJson(req,8192), name=String(b.name||'').trim().slice(0,60), phone=String(b.phone||'').replace(/\D/g,'').slice(0,15), email=String(b.email||'').trim().toLowerCase().slice(0,120), password=String(b.password||'');
-      if(name.length<2 || phone.length<10 || password.length<8) return sendJson(res,400,{error:'নাম, সঠিক ফোন এবং কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড দিন।'});
-      const users=readList(USERS_FILE); if(users.some(u=>u.phone===phone || (email && u.email===email))) return sendJson(res,409,{error:'এই ফোন বা ইমেইলে অ্যাকাউন্ট আছে।'});
-      const salt=crypto.randomBytes(16).toString('hex'), user={id:uid('CUS'),name,phone,email,salt,passwordHash:hashPassword(password,salt),createdAt:new Date().toISOString()}; users.push(user); writeList(USERS_FILE,users);
-      return sendJson(res,201,{token:makeCustomerToken(user),user:publicUser(user)});
-    }
-    if (req.method === 'POST' && pathname === '/api/account/login') {
-      const b=await readJson(req,8192), key=String(b.login||'').replace(/\D/g,'').slice(0,15), password=String(b.password||'');
-      const user=readList(USERS_FILE).find(u=>u.phone===key);
-      if(!user || !safeEq(user.passwordHash,hashPassword(password,user.salt))) return sendJson(res,401,{error:'ফোন নম্বর অথবা পাসওয়ার্ড সঠিক নয়।'});
-      return sendJson(res,200,{token:makeCustomerToken(user),user:publicUser(user)});
-    }
-    if (pathname.startsWith('/api/account/')) {
-      const user=customerFromReq(req); if(!user) return sendJson(res,401,{error:'প্রথমে লগইন করুন।'});
-      if(req.method==='GET' && pathname==='/api/account/me') return sendJson(res,200,{user:publicUser(user),balance:walletBalance(user.id)});
-      if(req.method==='GET' && pathname==='/api/account/orders') return sendJson(res,200,readOrders().filter(o=>o.userId===user.id).map(o=>({id:o.id,product:o.product,package:o.package,amount:o.amount,status:o.status,createdAt:o.createdAt})));
-      if(req.method==='GET' && pathname==='/api/account/wallet') return sendJson(res,200,{balance:walletBalance(user.id),transactions:readList(WALLET_FILE).filter(x=>x.userId===user.id).map(({id,type,amount,state,method,reference,createdAt,note})=>({id,type,amount,state,method,reference,createdAt,note}))});
-      if(req.method==='POST' && pathname==='/api/account/wallet/deposit') {
-        const b=await readJson(req,4096), amount=Number(b.amount), method=String(b.method||'').toLowerCase(), trx=String(b.trxId||'').trim().replace(/[^a-z0-9]/gi,'').slice(0,40), phone=String(b.phone||'').replace(/\D/g,'').slice(0,15);
-        if(!Number.isFinite(amount)||amount<10||amount>50000||!['bkash','nagad'].includes(method)||trx.length<6||phone.length<10) return sendJson(res,400,{error:'সঠিক পরিমাণ, bKash/Nagad, ফোন ও TrxID দিন।'});
-        const tx=readList(WALLET_FILE); if(tx.some(x=>x.method===method && x.reference.toLowerCase()===trx.toLowerCase())) return sendJson(res,409,{error:'এই TrxID আগে জমা হয়েছে।'});
-        const item={id:uid('WAL'),userId:user.id,type:'credit',amount:Math.round(amount*100)/100,state:'pending',method,reference:trx,phone,createdAt:new Date().toISOString(),note:'Manual deposit verification required'}; tx.unshift(item); writeList(WALLET_FILE,tx); return sendJson(res,201,{requestId:item.id,state:item.state});
-      }
-      if(req.method==='POST' && pathname==='/api/account/support') {
-        const b=await readJson(req,8192), subject=String(b.subject||'').trim().slice(0,100), message=String(b.message||'').trim().slice(0,2000);
-        if(subject.length<3||message.length<5) return sendJson(res,400,{error:'বিষয় ও বিস্তারিত বার্তা লিখুন।'});
-        const list=readList(TICKETS_FILE), t={id:uid('TKT'),userId:user.id,phone:user.phone,subject,message,status:'Open',createdAt:new Date().toISOString(),replies:[]}; list.unshift(t); writeList(TICKETS_FILE,list); return sendJson(res,201,{ticketId:t.id,status:t.status});
-      }
-      if(req.method==='GET' && pathname==='/api/account/support') return sendJson(res,200,readList(TICKETS_FILE).filter(x=>x.userId===user.id));
-      if(req.method==='GET' && pathname==='/api/account/notices') return sendJson(res,200,readList(NOTICES_FILE).filter(x=>x.active!==false).slice(0,50));
-      return sendJson(res,404,{error:'Not found'});
-    }
-    if(req.method==='POST' && pathname==='/api/coupon/validate') {
-      const b=await readJson(req,4096), code=String(b.code||'').trim().toUpperCase(), amount=Number(b.amount), c=readList(COUPONS_FILE).find(x=>x.code===code && x.active!==false);
-      if(!c || !Number.isFinite(amount) || amount<Number(c.minAmount||0) || (c.expiresAt && Date.parse(c.expiresAt)<Date.now()) || (Number(c.maxUses||0)>0 && Number(c.used||0)>=Number(c.maxUses))) return sendJson(res,400,{error:'কুপনটি সঠিক নয়, মেয়াদ শেষ অথবা শর্ত পূরণ হয়নি।'});
-      const discount=c.kind==='percent'?Math.min(amount,amount*Number(c.value)/100):Math.min(amount,Number(c.value)); return sendJson(res,200,{code,discount:Math.round(discount*100)/100,total:Math.max(0,Math.round((amount-discount)*100)/100)});
-    }
-    if (req.method === 'POST' && pathname === '/api/order-track') {
-      const b = await readJson(req, 4096);
-      const id = String(b.orderId || '').trim().toUpperCase().slice(0, 40);
-      const phone = String(b.phone || '').replace(/[^0-9]/g, '').slice(0, 20);
-      if (!/^SDT[A-Z0-9]{5,}$/.test(id) || phone.length < 10) return sendJson(res, 400, { error: 'Order ID এবং সঠিক মোবাইল নম্বর দিন।' });
-      const item = readOrders().find(o => String(o.id).toUpperCase() === id && String(o.phone).replace(/[^0-9]/g, '') === phone);
-      if (!item) return sendJson(res, 404, { error: 'অর্ডার পাওয়া যায়নি। Order ID ও পেমেন্টের মোবাইল নম্বর মিলিয়ে দেখুন।' });
-      return sendJson(res, 200, { id: item.id, product: item.product, package: item.package, amount: item.amount, status: item.status, createdAt: item.createdAt, updatedAt: item.updatedAt || null });
-    }
-    if (req.method === 'POST' && pathname === '/api/orders') {
-      const b = await readJson(req, 12 * 1024);
-      const product = String(b.product || '').trim().slice(0, 80), pack = String(b.package || '').trim().slice(0, 100);
-      const playerId = String(b.playerId || '').replace(/[^0-9]/g, '').slice(0, 30);
-      const phone = String(b.phone || '').replace(/[^0-9+]/g, '').slice(0, 20);
-      const method = String(b.method || '').toLowerCase();
-      const trx = String(b.trxId || '').trim().replace(/[^a-zA-Z0-9]/g, '').slice(0, 40);
-      const amount = Number(b.amount), baseAmount = Number(b.baseAmount || b.amount);
-      const productDef = PRODUCTS.find(p => p.key === product);
-      const defaults = productDef ? getDefaults()[product] : null;
-      const configured = productDef && config.prod && config.prod[product] && config.prod[product].packages;
-      const packageList = configured || (defaults && defaults.packages) || [];
-      const validPackage = packageList.find(p => (p.name === pack || p.label === pack) && Number(p.price) === baseAmount);
-      if (!productDef || !validPackage || playerId.length < 6 || phone.length < 10 || !Number.isFinite(amount) || amount <= 0 || !['bkash','nagad'].includes(method) || trx.length < 6) return sendJson(res, 400, { error: 'প্যাকেজ/মূল্য বা পেমেন্ট তথ্য সঠিক নয়। Rocket এখনো চালু নয়।' });
-      const orders = readOrders();
-      let couponCode = String(b.couponCode || '').trim().toUpperCase(), couponList = null, couponItem = null;
-      if (couponCode) { couponList=readList(COUPONS_FILE); couponItem=couponList.find(x=>x.code===couponCode && x.active!==false); if(!couponItem || !Number.isFinite(amount) || amount<=0 || (couponItem.expiresAt && Date.parse(couponItem.expiresAt)<Date.now()) || (Number(couponItem.maxUses||0)>0 && Number(couponItem.used||0)>=Number(couponItem.maxUses))) return sendJson(res,400,{error:'কুপনটি আর ব্যবহার করা যাচ্ছে না।'}); const disc=couponItem.kind==='percent'?Math.min(baseAmount,baseAmount*Number(couponItem.value)/100):Math.min(baseAmount,Number(couponItem.value)); if (Math.abs((baseAmount-disc)-amount)>0.02 || baseAmount<Number(couponItem.minAmount||0)) return sendJson(res,400,{error:'কুপন ছাড়ের হিসাব সঠিক নয়।'}); } else if (Math.abs(baseAmount-amount)>0.02) return sendJson(res,400,{error:'মূল্য সঠিক নয়।'});
-      if (orders.some(o => o.trxId.toLowerCase() === trx.toLowerCase() && o.method === method)) return sendJson(res, 409, { error: 'এই Transaction ID আগে জমা হয়েছে।' });
-      if (couponItem) { couponItem.used=Number(couponItem.used||0)+1; writeList(COUPONS_FILE,couponList); }
-      const customer = customerFromReq(req);
-      const order = { id: 'SDT' + Date.now().toString(36).toUpperCase(), userId: customer ? customer.id : null, product, package: pack, playerId, phone, amount: Math.round(amount * 100) / 100, baseAmount: Math.round(baseAmount * 100) / 100, couponCode: couponCode || null, method, trxId: trx, status: 'Pending', createdAt: new Date().toISOString() };
-      orders.unshift(order); saveOrders(orders.slice(0, 5000));
-      return sendJson(res, 201, { ok: true, orderId: order.id, status: order.status });
-    }
-
     if (req.method === 'POST' && pathname === '/api/admin/login') {
       if (!ADMIN_PASSWORD) return sendJson(res, 503, { error: 'Render এ FFX-PASS সেট করা নেই। Environment এ FFX-PASS যোগ করে আবার Deploy করুন।' });
       const ip = clientIp(req);
@@ -756,28 +664,6 @@ async function handleApi(req, res, pathname) {
 
     if (!pathname.startsWith('/api/admin/')) return sendJson(res, 404, { error: 'Not found' });
     if (!isAuthed(req)) return sendJson(res, 401, { error: 'লগইন করুন' });
-    if (req.method === 'GET' && pathname === '/api/admin/overview') return sendJson(res,200,{orders:readOrders().length,pendingOrders:readOrders().filter(x=>x.status==='Pending').length,customers:readList(USERS_FILE).length,pendingWallet:readList(WALLET_FILE).filter(x=>x.state==='pending').length,openTickets:readList(TICKETS_FILE).filter(x=>x.status==='Open').length});
-    if (req.method === 'GET' && pathname === '/api/admin/customers') return sendJson(res,200,readList(USERS_FILE).map(publicUser));
-    if (req.method === 'GET' && pathname === '/api/admin/wallet-requests') return sendJson(res,200,readList(WALLET_FILE));
-    if (req.method === 'POST' && pathname === '/api/admin/wallet-review') {
-      const b=await readJson(req,4096), list=readList(WALLET_FILE), item=list.find(x=>x.id===String(b.id)); if(!item)return sendJson(res,404,{error:'রিকোয়েস্ট পাওয়া যায়নি'});
-      if(item.state!=='pending')return sendJson(res,409,{error:'এই রিকোয়েস্ট আগে পর্যালোচনা হয়েছে'});
-      if(!['approved','rejected'].includes(b.state))return sendJson(res,400,{error:'স্ট্যাটাস সঠিক নয়'}); item.state=b.state==='approved'?'posted':'rejected'; item.reviewedAt=new Date().toISOString(); item.note=String(b.note||'').slice(0,300); writeList(WALLET_FILE,list); return sendJson(res,200,item);
-    }
-    if (req.method === 'GET' && pathname === '/api/admin/tickets') return sendJson(res,200,readList(TICKETS_FILE));
-    if (req.method === 'POST' && pathname === '/api/admin/ticket-status') { const b=await readJson(req,4096),list=readList(TICKETS_FILE),t=list.find(x=>x.id===String(b.id)); if(!t)return sendJson(res,404,{error:'টিকিট পাওয়া যায়নি'}); if(!['Open','In Progress','Closed'].includes(b.status))return sendJson(res,400,{error:'স্ট্যাটাস সঠিক নয়'}); t.status=b.status; t.updatedAt=new Date().toISOString(); writeList(TICKETS_FILE,list); return sendJson(res,200,t); }
-    if (req.method === 'POST' && pathname === '/api/admin/coupon') { const b=await readJson(req,8192),code=String(b.code||'').trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'').slice(0,30),kind=b.kind==='percent'?'percent':'fixed',value=Number(b.value); if(code.length<3||!Number.isFinite(value)||value<=0||(kind==='percent'&&value>100))return sendJson(res,400,{error:'কুপনের তথ্য সঠিক নয়'}); const list=readList(COUPONS_FILE),old=list.find(x=>x.code===code),item={code,kind,value,minAmount:Math.max(0,Number(b.minAmount)||0),maxUses:Math.max(0,Number(b.maxUses)||0),used:old?old.used:0,expiresAt:b.expiresAt||null,active:b.active!==false}; if(old)Object.assign(old,item);else list.push(item);writeList(COUPONS_FILE,list);return sendJson(res,200,item); }
-    if (req.method === 'GET' && pathname === '/api/admin/coupons') return sendJson(res,200,readList(COUPONS_FILE));
-    if (req.method === 'POST' && pathname === '/api/admin/notice') { const b=await readJson(req,8192),title=String(b.title||'').trim().slice(0,100),message=String(b.message||'').trim().slice(0,1000); if(title.length<2||message.length<2)return sendJson(res,400,{error:'শিরোনাম ও বার্তা দিন'}); const list=readList(NOTICES_FILE),item={id:uid('NTC'),title,message,active:true,createdAt:new Date().toISOString()};list.unshift(item);writeList(NOTICES_FILE,list.slice(0,100));return sendJson(res,201,item); }
-    if (req.method === 'GET' && pathname === '/api/admin/orders') return sendJson(res, 200, readOrders());
-    if (req.method === 'POST' && pathname === '/api/admin/order-status') {
-      const b = await readJson(req, 4096), allowed = ['Pending', 'Processing', 'Completed', 'Rejected'];
-      if (!allowed.includes(b.status)) return sendJson(res, 400, { error: 'স্ট্যাটাস সঠিক নয়' });
-      const list = readOrders(), item = list.find(o => o.id === String(b.id));
-      if (!item) return sendJson(res, 404, { error: 'অর্ডার পাওয়া যায়নি' });
-      item.status = b.status; item.updatedAt = new Date().toISOString(); saveOrders(list);
-      return sendJson(res, 200, item);
-    }
 
     if (req.method === 'GET' && pathname === '/api/admin/config') {
       return sendJson(res, 200, currentView());
